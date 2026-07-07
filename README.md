@@ -1,4 +1,4 @@
-# 🏢 SmartHub OAHR
+# 🏢 SmartHub 
 
 **Enterprise OA + HR Management System** — one codebase, multiple endpoints: PC Web, Mobile (H5), and WeChat Work (WeCom).
 
