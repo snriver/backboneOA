@@ -1,0 +1,598 @@
+// SmartHub OAHR — Prisma Schema
+// PostgreSQL 16 — Phase 1: Platform Foundation + Auth
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["fullTextSearch"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== PLATFORM: RBAC ====================
+
+model User {
+  id            String      @id @default(uuid())
+  username      String      @unique @db.VarChar(64)
+  email         String?     @unique @db.VarChar(128)
+  phone         String?     @db.VarChar(20)
+  passwordHash  String      @map("password_hash")
+  avatar        String?     @db.VarChar(512)
+  realName      String?     @map("real_name") @db.VarChar(64)
+  status        Int         @default(1) // 1=active, 0=disabled, 2=locked
+  isSuperAdmin  Boolean     @default(false) @map("is_super_admin")
+  lastLoginAt   DateTime?   @map("last_login_at")
+  lastLoginIp   String?     @map("last_login_ip") @db.VarChar(45)
+
+  // WeCom integration
+  wecomUserId   String?     @map("wecom_user_id") @db.VarChar(128)
+
+  // SAP integration
+  sapEmployeeId String?     @map("sap_employee_id") @db.VarChar(64)
+
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+  deletedAt     DateTime?   @map("deleted_at")
+
+  roles         UserRole[]
+  refreshTokens RefreshToken[]
+  loginLogs     LoginLog[]
+  employee      Employee?
+  managedOrgs   Organization[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String      @id @default(uuid())
+  name        String      @unique @db.VarChar(64)
+  code        String      @unique @db.VarChar(64)
+  description String?     @db.VarChar(256)
+  sortOrder   Int         @default(0) @map("sort_order")
+  status      Int         @default(1)
+
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String      @id @default(uuid())
+  name        String      @unique @db.VarChar(64)
+  code        String      @unique @db.VarChar(128)
+  resource    String      @db.VarChar(64) // e.g., "user", "role", "attendance"
+  action      String      @db.VarChar(32) // e.g., "create", "read", "update", "delete"
+  description String?     @db.VarChar(256)
+
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id")
+  permissionId String     @map("permission_id")
+  assignedAt   DateTime   @default(now()) @map("assigned_at")
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId     String   @map("user_id")
+  roleId     String   @map("role_id")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+// ==================== AUTH ====================
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique @db.VarChar(512)
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  isRevoked Boolean  @default(false) @map("is_revoked")
+  device    String?  @db.VarChar(256)
+  ip        String?  @db.VarChar(45)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model LoginLog {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  loginType String   @default("password") @map("login_type") @db.VarChar(32)
+  ip        String?  @db.VarChar(45)
+  userAgent String?  @map("user_agent") @db.VarChar(512)
+  success   Boolean  @default(true)
+  failReason String? @map("fail_reason") @db.VarChar(256)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("login_logs")
+}
+
+// ==================== ORG STRUCTURE ====================
+
+model Organization {
+  id          String    @id @default(uuid())
+  name        String    @db.VarChar(128)
+  code        String?   @unique @db.VarChar(64)
+  parentId    String?   @map("parent_id")
+  sortOrder   Int       @default(0) @map("sort_order")
+  managerId   String?   @map("manager_id")
+  status      Int       @default(1)
+  description String?   @db.VarChar(512)
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  parent      Organization? @relation("OrgTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Organization[] @relation("OrgTree")
+  manager     User?          @relation(fields: [managerId], references: [id], onDelete: SetNull)
+  employees   Employee[]
+
+  @@map("organizations")
+}
+
+model Position {
+  id        String    @id @default(uuid())
+  name      String    @db.VarChar(128)
+  code      String?   @unique @db.VarChar(64)
+  sortOrder Int       @default(0) @map("sort_order")
+  status    Int       @default(1)
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  employees Employee[]
+
+  @@map("positions")
+}
+
+// ==================== HR: EMPLOYEE ====================
+
+model Employee {
+  id              String    @id @default(uuid())
+  userId          String?   @unique @map("user_id")
+  employeeNo      String    @unique @map("employee_no") @db.VarChar(32)
+  realName        String    @map("real_name") @db.VarChar(64)
+  gender          Int?      // 0=female, 1=male
+  birthday        DateTime?
+  email           String?   @db.VarChar(128)
+  phone           String?   @db.VarChar(20)
+  idCardNo        String?   @map("id_card_no") @db.VarChar(18)
+  hireDate        DateTime? @map("hire_date")
+  status          Int       @default(1) // 1=active, 2=probation, 3=resigned, 4=suspended
+
+  orgId           String?   @map("org_id")
+  positionId      String?   @map("position_id")
+
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  organization    Organization? @relation(fields: [orgId], references: [id])
+  position        Position?     @relation(fields: [positionId], references: [id])
+  user            User?         @relation(fields: [userId], references: [id])
+
+  schedules       ShiftSchedule[]
+  attendanceRecords AttendanceRecord[]
+
+  @@map("employees")
+}
+
+// ==================== SYSTEM ====================
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?  @map("user_id")
+  username   String?  @db.VarChar(64)
+  action     String   @db.VarChar(64)
+  resource   String   @db.VarChar(64)
+  resourceId String?  @map("resource_id") @db.VarChar(64)
+  detail     Json?
+  ip         String?  @db.VarChar(45)
+  userAgent  String?  @map("user_agent") @db.VarChar(512)
+  status     Int      @default(1) // 1=success, 0=failure
+
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+model DataDict {
+  id        String   @id @default(uuid())
+  groupCode String   @map("group_code") @db.VarChar(64)
+  groupName String   @map("group_name") @db.VarChar(64)
+  dictCode  String   @map("dict_code") @db.VarChar(64)
+  dictValue String   @map("dict_value") @db.VarChar(256)
+  sortOrder Int      @default(0) @map("sort_order")
+  status    Int      @default(1)
+  extJson   Json?    @map("ext_json")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([groupCode, dictCode])
+  @@index([groupCode])
+  @@map("data_dicts")
+}
+
+model SystemConfig {
+  id          String   @id @default(uuid())
+  configKey   String   @unique @map("config_key") @db.VarChar(128)
+  configValue String   @map("config_value") @db.Text
+  configType  String   @default("string") @map("config_type") @db.VarChar(32)
+  description String?  @db.VarChar(256)
+  encrypted   Boolean  @default(false)
+
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("system_configs")
+}
+
+// ==================== WORKFLOW ENGINE ====================
+
+model ProcessDefinition {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(128)
+  code        String   @unique @db.VarChar(64)
+  category    String   @default("OA") @db.VarChar(32) // OA, HR, Finance
+  description String?  @db.VarChar(512)
+  version     Int      @default(1)
+  status      Int      @default(1) // 0=draft, 1=published, 2=archived
+
+  // The process flow graph: nodes + edges stored as JSON
+  flowJson    Json     @map("flow_json")
+
+  // Form template linked to this process
+  formTemplateId String? @map("form_template_id")
+
+  createdBy   String?  @map("created_by") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  formTemplate FormTemplate? @relation(fields: [formTemplateId], references: [id])
+  instances    ProcessInstance[]
+
+  @@map("process_definitions")
+}
+
+model ProcessInstance {
+  id               String   @id @default(uuid())
+  definitionId     String   @map("definition_id")
+  title            String   @db.VarChar(256) // e.g., "Zhang San's Leave Request"
+  businessType     String   @map("business_type") @db.VarChar(32) // leave, expense, purchase...
+  businessId       String?  @map("business_id") @db.VarChar(64)   // FK to business record
+
+  // Snapshot of the flow at instantiation time
+  flowSnapshot     Json     @map("flow_snapshot")
+
+  // Form data submitted by applicant (JSON)
+  formData         Json?    @map("form_data")
+
+  // Current state
+  status           String   @default("running") @db.VarChar(16) // running, approved, rejected, cancelled
+  currentNodeIds   Json     @default("[]") @map("current_node_ids") // array of current node IDs
+
+  // Applicant info
+  applicantId      String   @map("applicant_id")
+  applicantName    String?  @map("applicant_name") @db.VarChar(64)
+
+  // Timestamps
+  submittedAt      DateTime @default(now()) @map("submitted_at")
+  completedAt      DateTime? @map("completed_at")
+
+  definition       ProcessDefinition @relation(fields: [definitionId], references: [id])
+  tasks            ProcessTask[]
+
+  @@index([applicantId])
+  @@index([status])
+  @@index([businessType, businessId])
+  @@map("process_instances")
+}
+
+model ProcessTask {
+  id           String   @id @default(uuid())
+  instanceId   String   @map("instance_id")
+  nodeId       String   @map("node_id") @db.VarChar(64) // which flow node this task belongs to
+  nodeName     String?  @map("node_name") @db.VarChar(128) // e.g., "Manager Approval"
+
+  // Assignee
+  assigneeId   String   @map("assignee_id")
+  assigneeName String?  @map("assignee_name") @db.VarChar(64)
+
+  // Task state
+  status       String   @default("pending") @db.VarChar(16) // pending, approved, rejected, transferred, timeout
+  comment      String?  @db.VarChar(1024) // approver comment
+
+  // Timestamps
+  assignedAt   DateTime @default(now()) @map("assigned_at")
+  completedAt  DateTime? @map("completed_at")
+  dueAt        DateTime? @map("due_at") // timeout deadline
+
+  // For parallel branches: which branch
+  branch       String?  @db.VarChar(32)
+
+  instance     ProcessInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@index([assigneeId, status])
+  @@index([instanceId])
+  @@map("process_tasks")
+}
+
+// ==================== DYNAMIC FORMS ====================
+
+model FormTemplate {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(128)
+  code        String   @unique @db.VarChar(64)
+  description String?  @db.VarChar(512)
+  status      Int      @default(1)
+
+  // JSON array of field definitions
+  fieldsJson  Json     @map("fields_json")
+
+  createdBy   String?  @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  processDefs ProcessDefinition[]
+
+  @@map("form_templates")
+}
+
+// ==================== OA: LEAVE REQUEST ====================
+
+model LeaveRequest {
+  id            String   @id @default(uuid())
+  applicantId   String   @map("applicant_id")
+  applicantName String?  @map("applicant_name") @db.VarChar(64)
+  leaveType     String   @map("leave_type") @db.VarChar(16) // annual, sick, personal, marriage, maternity
+  startDate     DateTime @map("start_date")
+  endDate       DateTime @map("end_date")
+  days          Float
+  reason        String?  @db.VarChar(1024)
+
+  status        String   @default("pending") @db.VarChar(16) // pending, approved, rejected, cancelled
+  instanceId    String?  @map("instance_id") // linked workflow instance
+
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([applicantId])
+  @@map("leave_requests")
+}
+
+// ==================== OA: EXPENSE REQUEST ====================
+
+model ExpenseRequest {
+  id            String   @id @default(uuid())
+  applicantId   String   @map("applicant_id")
+  applicantName String?  @map("applicant_name") @db.VarChar(64)
+  expenseType   String   @map("expense_type") @db.VarChar(32) // travel, office, entertainment, other
+  amount        Float
+  description   String?  @db.VarChar(1024)
+  attachments   Json?    // file URLs array
+
+  status        String   @default("pending") @db.VarChar(16)
+  instanceId    String?  @map("instance_id")
+
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([applicantId])
+  @@map("expense_requests")
+}
+
+// ==================== ATTENDANCE: SHIFTS ====================
+
+model Shift {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(64)
+  code        String   @unique @db.VarChar(32)
+  startTime   String   @map("start_time") @db.VarChar(8) // HH:mm
+  endTime     String   @map("end_time") @db.VarChar(8)   // HH:mm
+  graceMinutes Int     @default(0) @map("grace_minutes") // late tolerance
+  color       String?  @db.VarChar(16) // display color
+  status      Int      @default(1)
+  description String?  @db.VarChar(256)
+
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  schedules   ShiftSchedule[]
+  attendanceRecords AttendanceRecord[]
+
+  @@map("shifts")
+}
+
+// ==================== ATTENDANCE: SCHEDULES ====================
+
+model ShiftSchedule {
+  id           String   @id @default(uuid())
+  employeeId   String   @map("employee_id")
+  shiftId      String   @map("shift_id")
+  scheduleDate DateTime @map("schedule_date") @db.Date
+  status       Int      @default(1) // 1=scheduled, 2=swapped, 0=cancelled
+
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift        Shift    @relation(fields: [shiftId], references: [id])
+
+  @@unique([employeeId, scheduleDate])
+  @@index([scheduleDate])
+  @@map("shift_schedules")
+}
+
+// ==================== ATTENDANCE: CHECK-IN RECORDS ====================
+
+model AttendanceRecord {
+  id          String    @id @default(uuid())
+  employeeId  String    @map("employee_id")
+  employeeNo  String?   @map("employee_no") @db.VarChar(32)
+  employeeName String?  @map("employee_name") @db.VarChar(64)
+  recordDate  DateTime  @map("record_date") @db.Date
+  shiftId     String?   @map("shift_id")
+
+  // Check-in / Check-out
+  checkIn     DateTime? @map("check_in")
+  checkOut    DateTime? @map("check_out")
+
+  // Status
+  status      String    @default("normal") @db.VarChar(16) // normal, late, early, absent, overtime
+  lateMinutes Int       @default(0) @map("late_minutes")
+  workHours   Float     @default(0) @map("work_hours")
+
+  // Source
+  source      String    @default("manual") @db.VarChar(16) // manual, device, gps, wecom
+  deviceId    String?   @map("device_id") @db.VarChar(64)
+  deviceName  String?   @map("device_name") @db.VarChar(64)
+
+  // Location (for GPS check-in)
+  location    String?   @db.VarChar(256)
+  latitude    Float?
+  longitude   Float?
+
+  // Notes
+  remark      String?   @db.VarChar(512)
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  employee    Employee  @relation(fields: [employeeId], references: [id])
+  shift       Shift?    @relation(fields: [shiftId], references: [id])
+
+  @@index([employeeId, recordDate])
+  @@index([recordDate])
+  @@index([status])
+  @@map("attendance_records")
+}
+
+// ==================== ATTENDANCE: DEVICE INTEGRATION ====================
+
+model AttendanceDevice {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(128)
+  deviceCode  String   @unique @map("device_code") @db.VarChar(64)
+  deviceType  String   @map("device_type") @db.VarChar(32) // http, websocket, db_poll
+  ipAddress   String?  @map("ip_address") @db.VarChar(45)
+  port        Int?
+  endpoint    String?  @db.VarChar(256) // API endpoint for HTTP devices
+  authToken   String?  @map("auth_token") @db.VarChar(512)
+  status      Int      @default(1) // 0=offline, 1=online, 2=error
+  lastSyncAt  DateTime? @map("last_sync_at")
+  syncConfig  Json?    @map("sync_config") // sync frequency, field mapping
+
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("attendance_devices")
+}
+
+// ==================== SAP INTEGRATION ====================
+
+model IntegrationConfig {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(128) // e.g., "SAP S/4HANA Production"
+  code        String   @unique @db.VarChar(32) // e.g., "sap_prod"
+  type        String   @default("sap") @db.VarChar(16) // sap, successfactors, custom
+
+  // Connection
+  baseUrl     String   @map("base_url") @db.VarChar(256)
+  username    String?  @db.VarChar(128)
+  password    String?  @db.VarChar(256) // encrypted at rest
+  clientId    String?  @map("client_id") @db.VarChar(16) // SAP client
+  authType    String   @default("basic") @map("auth_type") @db.VarChar(16) // basic, oauth2, cert
+
+  // Additional settings
+  timeout     Int      @default(30000)
+  retryCount  Int      @default(3) @map("retry_count")
+  retryDelay  Int      @default(5000) @map("retry_delay") // ms
+  status      Int      @default(1) // 0=disabled, 1=enabled
+
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  mappings    DataMapping[]
+  syncLogs    SyncLog[]
+
+  @@map("integration_configs")
+}
+
+model DataMapping {
+  id          String   @id @default(uuid())
+  configId    String   @map("config_id")
+  entity      String   @db.VarChar(32) // employee, org, attendance, leave...
+  direction   String   @default("bidirectional") @db.VarChar(16) // import, export, bidirectional
+
+  // Field mappings as JSON array: [{source: "SAP_FIELD", target: "smarthub_field", transform?: "uppercase|date|..."}]
+  fieldsJson  Json     @map("fields_json")
+
+  // Sync settings
+  syncEnabled Boolean  @default(true) @map("sync_enabled")
+  syncFrequency String @default("manual") @map("sync_frequency") @db.VarChar(16) // manual, hourly, daily, realtime
+  lastSyncAt  DateTime? @map("last_sync_at")
+
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  config      IntegrationConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@unique([configId, entity])
+  @@map("data_mappings")
+}
+
+model SyncLog {
+  id          String   @id @default(uuid())
+  configId    String   @map("config_id")
+  entity      String   @db.VarChar(32)
+  direction   String   @db.VarChar(16) // import, export
+  status      String   @default("pending") @db.VarChar(16) // pending, running, success, failed, retry
+  recordCount Int      @default(0) @map("record_count")
+  errorCount  Int      @default(0) @map("error_count")
+  errorDetail String?  @map("error_detail") @db.Text
+
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  config      IntegrationConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([configId, entity, createdAt])
+  @@map("sync_logs")
+}
